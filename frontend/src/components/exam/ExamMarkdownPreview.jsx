@@ -70,8 +70,9 @@ function renderBlock(block, index) {
   );
 }
 
-export default function ExamMarkdownPreview({ content }) {
-  if (!content?.trim()) {
+export default function ExamMarkdownPreview({ content, markdown }) {
+  const text = content || markdown || '';
+  if (!text.trim()) {
     return (
       <div style={{ color: '#999', textAlign: 'center', padding: 40 }}>
         生成试卷后将在此显示实时预览
@@ -79,9 +80,9 @@ export default function ExamMarkdownPreview({ content }) {
     );
   }
 
-  const blocks = parseBlocks(content);
+  const blocks = parseBlocks(text);
   if (blocks.length === 0) {
-    return <pre style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{content}</pre>;
+    return <pre style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{text}</pre>;
   }
 
   return (

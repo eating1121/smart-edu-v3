@@ -15,6 +15,11 @@ export function formatDateShort(date) {
   return dayjs(date).format('MM-DD HH:mm');
 }
 
+export function formatDateChat(date) {
+  if (!date) return '';
+  return dayjs(date).format('M月D日 HH:mm');
+}
+
 export function formatDateOnly(date) {
   if (!date) return '-';
   return dayjs(date).format('YYYY-MM-DD');

@@ -1,23 +1,36 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
-  Card, Input, Button, List, Avatar, Space, Typography, Badge,
-  Spin, message, Empty, Tooltip, Row, Col, Select,
+  Input, Button, Avatar, Spin, message, Empty, Select,
 } from 'antd';
 import {
   SendOutlined, UserOutlined, MessageOutlined,
-  ReloadOutlined, TeamOutlined,
+  ReloadOutlined, UnorderedListOutlined,
 } from '@ant-design/icons';
-import PageHeader from '../../components/common/PageHeader';
-import EmptyState from '../../components/common/EmptyState';
+import { useLocation } from 'react-router-dom';
+import { useAuth } from '../../hooks/useAuth';
 import courseApi from '../../api/courseApi';
+import userApi from '../../api/userApi';
 import messageApi from '../../api/messageApi';
-import { formatDate, fromNow, formatDateShort } from '../../utils/date';
+import { formatDateChat } from '../../utils/date';
+import './TeacherMessages.css';
 
-const { Text, Title } = Typography;
 const { TextArea } = Input;
 const { Option } = Select;
 
+function displayStudentName(name) {
+  if (!name) return '未知学生';
+  return name.endsWith('同学') ? name : `${name}同学`;
+}
+
+function getCourseCode(course) {
+  return course?.subject || `C-${course?.id ?? ''}`;
+}
+
 export default function TeacherMessages() {
+  const location = useLocation();
+  const { user } = useAuth();
+  const teacherId = user?.userId || user?.id;
+
   const [courses, setCourses] = useState([]);
   const [selectedCourse, setSelectedCourse] = useState(null);
   const [conversations, setConversations] = useState([]);
@@ -35,106 +48,126 @@ export default function TeacherMessages() {
       const data = res?.data?.content || res?.data || res || [];
       const list = Array.isArray(data) ? data : [];
       setCourses(list);
-      if (list.length > 0 && !selectedCourse) {
+      const preset = location.state?.courseId;
+      if (preset) {
+        setSelectedCourse(preset);
+      } else if (list.length > 0 && !selectedCourse) {
         setSelectedCourse(list[0].id);
       }
     } catch {
       // silently fail
     }
-  }, [selectedCourse]);
+  }, [location.state?.courseId, selectedCourse]);
 
-  // Simulate fetching conversations (students from the course)
   const fetchConversations = useCallback(async () => {
     if (!selectedCourse) return;
     setLoadingConversations(true);
     try {
-      const res = await courseApi.getCourse(selectedCourse);
-      const courseData = res?.data || res;
-      const students = courseData?.students || [];
+      const [studentsRes, allMsgRes] = await Promise.all([
+        userApi.getMyStudents({ courseId: selectedCourse }),
+        messageApi.getMessages().catch(() => ({ data: [] })),
+      ]);
+      const students = studentsRes?.data || studentsRes || [];
+      const allMsgs = Array.isArray(allMsgRes?.data) ? allMsgRes.data : [];
 
-      // Transform to conversation format
-      const convs = (Array.isArray(students) ? students : []).map((s) => ({
-        id: s.id || s.userId,
-        name: s.name || s.userName || s.realName || s.nickname || '未知学生',
-        avatar: s.avatar,
-        lastMessage: s.lastMessage || '',
-        lastMessageTime: s.lastMessageTime || s.updatedAt,
-        unread: s.unreadCount || 0,
-      }));
+      const convs = (Array.isArray(students) ? students : []).map((s) => {
+        const related = allMsgs.filter(
+          (m) => Number(m.courseId) === Number(selectedCourse)
+            && (m.senderId === s.id || m.receiverId === s.id),
+        );
+        const sorted = [...related].sort(
+          (a, b) => new Date(b.createdAt) - new Date(a.createdAt),
+        );
+        const last = sorted[0];
+        const unread = related.filter(
+          (m) => m.receiverId === teacherId && !m.isRead,
+        ).length;
+        return {
+          id: s.id,
+          name: s.name || s.username,
+          studentNo: s.studentNo || s.username,
+          avatar: s.avatar,
+          lastMessage: last?.content || '',
+          lastMessageTime: last?.createdAt,
+          unread,
+        };
+      });
 
-      // If there are no actual student objects, create sample entries from course info
-      if (convs.length === 0 && courseData.studentCount) {
-        // Placeholder - we'd need a real students endpoint
-      }
-
+      convs.sort(
+        (a, b) => new Date(b.lastMessageTime || 0) - new Date(a.lastMessageTime || 0),
+      );
       setConversations(convs);
-      // Auto-select first conversation if none selected
-      if (convs.length > 0 && !activeConversation) {
-        setActiveConversation(convs[0]);
+
+      const presetStudent = location.state?.studentId;
+      if (presetStudent) {
+        const target = convs.find((c) => Number(c.id) === Number(presetStudent));
+        if (target) setActiveConversation(target);
+      } else {
+        setActiveConversation((prev) => {
+          if (prev && convs.some((c) => c.id === prev.id)) return prev;
+          return convs[0] || null;
+        });
       }
-    } catch (err) {
-      // If endpoint doesn't support students list, show empty
+    } catch {
       setConversations([]);
     } finally {
       setLoadingConversations(false);
     }
-  }, [selectedCourse, activeConversation]);
+  }, [selectedCourse, teacherId, location.state?.studentId]);
 
   const fetchMessages = useCallback(async () => {
     if (!activeConversation) return;
     setLoadingMessages(true);
     try {
-      // Try to fetch messages from a conversation endpoint
-      // For now, simulate with a fallback
-      const res = await courseApi.getCourse(selectedCourse);
-      const data = res?.data || res;
-      const msgs = data?.messages?.[activeConversation.id] || [];
-
-      if (msgs.length > 0) {
-        setMessages(msgs);
+      const res = await messageApi.getConversation(activeConversation.id);
+      const list = res?.data || res || [];
+      const mapped = (Array.isArray(list) ? list : []).map((m) => ({
+        id: m.id,
+        content: m.content,
+        createdAt: m.createdAt,
+        sender: m.senderId === teacherId ? 'teacher' : 'student',
+      }));
+      if (mapped.length > 0) {
+        setMessages(mapped);
       } else {
-        // Fallback: empty messages with a welcome
-        setMessages([
-          {
-            id: 'welcome',
-            content: `已连接到 ${activeConversation.name}`,
-            sender: 'system',
-            createdAt: new Date().toISOString(),
-          },
-        ]);
-      }
-    } catch {
-      setMessages([
-        {
+        setMessages([{
           id: 'welcome',
-          content: `开始与 ${activeConversation.name} 的对话`,
+          content: `开始与 ${displayStudentName(activeConversation.name)} 的对话`,
           sender: 'system',
           createdAt: new Date().toISOString(),
-        },
-      ]);
+        }]);
+      }
+    } catch {
+      setMessages([{
+        id: 'welcome',
+        content: `开始与 ${displayStudentName(activeConversation.name)} 的对话`,
+        sender: 'system',
+        createdAt: new Date().toISOString(),
+      }]);
     } finally {
       setLoadingMessages(false);
     }
-  }, [activeConversation, selectedCourse]);
+  }, [activeConversation, teacherId]);
 
   useEffect(() => {
     fetchCourses();
   }, [fetchCourses]);
 
   useEffect(() => {
-    if (selectedCourse) {
-      fetchConversations();
-    }
+    if (selectedCourse) fetchConversations();
   }, [selectedCourse, fetchConversations]);
 
   useEffect(() => {
-    if (activeConversation) {
-      fetchMessages();
+    if (location.state?.studentId && location.state?.courseId) {
+      setSelectedCourse(location.state.courseId);
     }
+  }, [location.state]);
+
+  useEffect(() => {
+    if (activeConversation) fetchMessages();
   }, [activeConversation, fetchMessages]);
 
   useEffect(() => {
-    // Scroll to bottom on new messages
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
@@ -144,7 +177,6 @@ export default function TeacherMessages() {
       message.warning('请先选择对话');
       return;
     }
-
     setSending(true);
     try {
       await messageApi.sendMessage({
@@ -153,7 +185,8 @@ export default function TeacherMessages() {
         content: inputValue.trim(),
       });
       setInputValue('');
-      fetchMessages();
+      await fetchMessages();
+      fetchConversations();
     } catch (err) {
       message.error(err.message || '发送失败');
     } finally {
@@ -170,258 +203,203 @@ export default function TeacherMessages() {
 
   const handleSelectConversation = (conv) => {
     setActiveConversation(conv);
-    // Mark as read
     setConversations((prev) =>
-      prev.map((c) => (c.id === conv.id ? { ...c, unread: 0 } : c))
+      prev.map((c) => (c.id === conv.id ? { ...c, unread: 0 } : c)),
     );
   };
 
+  const handleMarkRead = async () => {
+    if (!activeConversation) return;
+    try {
+      const unread = messages.filter(
+        (m) => m.sender === 'student' && m.id !== 'welcome',
+      );
+      await Promise.all(
+        unread.map((m) => messageApi.markRead(m.id).catch(() => {})),
+      );
+      message.success('已标记为已读');
+      fetchConversations();
+    } catch {
+      message.info('已标记为已读');
+    }
+  };
+
+  const handleRefresh = () => {
+    fetchConversations();
+    if (activeConversation) fetchMessages();
+    message.success('对话已刷新');
+  };
+
   return (
-    <div>
-      <PageHeader
-        title="学生沟通"
-        subtitle="与学生一对一交流"
-        extra={
-          <Select
-            placeholder="选择课程"
-            style={{ width: 220 }}
-            value={selectedCourse}
-            onChange={(val) => {
-              setSelectedCourse(val);
-              setActiveConversation(null);
-              setMessages([]);
-            }}
-          >
-            {courses.map((c) => (
-              <Option key={c.id} value={c.id}>{c.name}</Option>
-            ))}
-          </Select>
-        }
-      />
+    <div className="messages-page chat-page">
+      <div className="page-header">
+        <h1 className="page-title">我的对话</h1>
+        <Button
+          className="btn-refresh"
+          icon={<ReloadOutlined />}
+          onClick={handleRefresh}
+        >
+          刷新对话
+        </Button>
+      </div>
 
-      <Row gutter={16} style={{ height: 'calc(100vh - 280px)' }}>
-        {/* Left Panel - Conversation List */}
-        <Col xs={24} md={8} lg={6}>
-          <Card
-            title={<Space><TeamOutlined />学生列表</Space>}
-            bodyStyle={{ padding: 0 }}
-            style={{ height: '100%' }}
-          >
-            {!selectedCourse ? (
-              <div style={{ padding: 40 }}>
-                <Empty description="请先选择课程" />
-              </div>
-            ) : (
-              <div style={{ overflow: 'auto', height: 'calc(100% - 57px)' }}>
-                <List
-                  loading={loadingConversations}
-                  dataSource={conversations}
-                  locale={{ emptyText: '暂无学生数据' }}
-                  renderItem={(item) => (
-                    <List.Item
-                      onClick={() => handleSelectConversation(item)}
-                      style={{
-                        cursor: 'pointer',
-                        padding: '12px 16px',
-                        backgroundColor:
-                          activeConversation?.id === item.id ? '#e6f4ff' : 'transparent',
-                        borderLeft:
-                          activeConversation?.id === item.id
-                            ? '3px solid #1677ff'
-                            : '3px solid transparent',
-                        transition: 'all 0.2s',
-                      }}
-                    >
-                      <List.Item.Meta
-                        avatar={
-                          <Badge count={item.unread} size="small">
-                            <Avatar icon={<UserOutlined />} src={item.avatar} />
-                          </Badge>
-                        }
-                        title={
-                          <Space>
-                            <Text strong={item.unread > 0}>{item.name}</Text>
-                          </Space>
-                        }
-                        description={
-                          <Space style={{ width: '100%', justifyContent: 'space-between' }}>
-                            <Text
-                              type="secondary"
-                              ellipsis
-                              style={{ maxWidth: 120, fontSize: 12 }}
-                            >
-                              {item.lastMessage || '暂无消息'}
-                            </Text>
-                            {item.lastMessageTime && (
-                              <Text type="secondary" style={{ fontSize: 11, flexShrink: 0 }}>
-                                {formatDateShort(item.lastMessageTime)}
-                              </Text>
-                            )}
-                          </Space>
-                        }
-                      />
-                    </List.Item>
-                  )}
-                />
-              </div>
-            )}
-          </Card>
-        </Col>
-
-        {/* Right Panel - Chat Area */}
-        <Col xs={24} md={16} lg={18}>
-          <Card
-            title={
-              activeConversation ? (
-                <Space>
-                  <Avatar icon={<UserOutlined />} src={activeConversation.avatar} size="small" />
-                  <Text strong>{activeConversation.name}</Text>
-                </Space>
+      <div className="chat-layout">
+        <div className="panel-card conv-list-card">
+          <div className="panel-card-head">
+            <UnorderedListOutlined className="panel-card-head-icon" />
+            对话列表
+          </div>
+          {courses.length > 1 && (
+            <div style={{ padding: '12px 20px 0' }}>
+              <Select
+                className="course-select-inline"
+                value={selectedCourse}
+                onChange={(val) => {
+                  setSelectedCourse(val);
+                  setActiveConversation(null);
+                  setMessages([]);
+                }}
+                placeholder="选择课程"
+              >
+                {courses.map((c) => (
+                  <Option key={c.id} value={c.id}>
+                    {c.name} ({getCourseCode(c)})
+                  </Option>
+                ))}
+              </Select>
+            </div>
+          )}
+          <div className="conv-list-scroll">
+            <Spin spinning={loadingConversations}>
+              {!selectedCourse ? (
+                <div className="list-empty">请先选择课程</div>
+              ) : conversations.length === 0 ? (
+                <div className="list-empty">暂无学生，请先在「新建对话」中选择学生</div>
               ) : (
-                <Space>
-                  <MessageOutlined />
-                  <Text type="secondary">选择学生开始对话</Text>
-                </Space>
-              )
-            }
-            bodyStyle={{
-              padding: 0,
-              display: 'flex',
-              flexDirection: 'column',
-              height: '100%',
-            }}
-            style={{ height: '100%' }}
-          >
-            {!activeConversation ? (
-              <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <Empty
-                  description="请从左侧列表选择一个学生"
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
-                />
+                conversations.map((item) => (
+                  <div
+                    key={item.id}
+                    className={`conv-item${activeConversation?.id === item.id ? ' active' : ''}`}
+                    onClick={() => handleSelectConversation(item)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => e.key === 'Enter' && handleSelectConversation(item)}
+                  >
+                    <div className="conv-item-top">
+                      <span className="conv-item-name">
+                        {displayStudentName(item.name)}
+                      </span>
+                      {item.lastMessageTime && (
+                        <span className="conv-item-time">
+                          {formatDateChat(item.lastMessageTime)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="conv-item-preview">
+                      {item.lastMessage || '暂无消息'}
+                    </div>
+                  </div>
+                ))
+              )}
+            </Spin>
+          </div>
+        </div>
+
+        <div className="panel-card chat-window-card">
+          {activeConversation ? (
+            <>
+              <div className="chat-window-head">
+                <div className="chat-window-user">
+                  <Avatar icon={<UserOutlined />} size="small" />
+                  <span>
+                    {displayStudentName(activeConversation.name)}
+                    <span className="chat-window-role">（学生）</span>
+                  </span>
+                </div>
+                <Button className="btn-mark-read" onClick={handleMarkRead}>
+                  标记已读
+                </Button>
               </div>
-            ) : (
-              <>
-                {/* Messages Area */}
-                <div
-                  style={{
-                    flex: 1,
-                    overflow: 'auto',
-                    padding: '16px 24px',
-                    background: '#f5f5f5',
-                  }}
-                >
-                  <Spin spinning={loadingMessages}>
-                    {messages.length === 0 ? (
-                      <div style={{ textAlign: 'center', padding: 40 }}>
-                        <Empty description="暂无消息，发送第一条消息吧" />
+
+              <div className="chat-messages">
+                <Spin spinning={loadingMessages}>
+                  {messages.map((msg) => {
+                    if (msg.sender === 'system') {
+                      return (
+                        <div key={msg.id} className="msg-system">{msg.content}</div>
+                      );
+                    }
+                    const isTeacher = msg.sender === 'teacher';
+                    return (
+                      <div
+                        key={msg.id}
+                        className={`msg-row ${isTeacher ? 'teacher' : 'student'}`}
+                      >
+                        {!isTeacher && (
+                          <Avatar icon={<UserOutlined />} size={32} />
+                        )}
+                        <div className="msg-bubble-wrap">
+                          <div className="msg-bubble">{msg.content}</div>
+                          <span className="msg-time">
+                            {formatDateChat(msg.createdAt)}
+                          </span>
+                        </div>
+                        {isTeacher && (
+                          <Avatar
+                            icon={<UserOutlined />}
+                            size={32}
+                            style={{ backgroundColor: '#1677ff' }}
+                          />
+                        )}
                       </div>
-                    ) : (
-                      messages.map((msg) => {
-                        const isTeacher = msg.sender === 'teacher' || msg.sender === 'me';
-                        const isSystem = msg.sender === 'system';
+                    );
+                  })}
+                  <div ref={messagesEndRef} />
+                </Spin>
+              </div>
 
-                        if (isSystem) {
-                          return (
-                            <div
-                              key={msg.id}
-                              style={{ textAlign: 'center', margin: '12px 0' }}
-                            >
-                              <Text type="secondary" style={{ fontSize: 12 }}>
-                                {msg.content}
-                              </Text>
-                            </div>
-                          );
-                        }
-
-                        return (
-                          <div
-                            key={msg.id}
-                            style={{
-                              display: 'flex',
-                              flexDirection: isTeacher ? 'row-reverse' : 'row',
-                              marginBottom: 16,
-                              gap: 8,
-                            }}
-                          >
-                            <Avatar
-                              icon={<UserOutlined />}
-                              style={{
-                                backgroundColor: isTeacher ? '#1677ff' : '#52c41a',
-                                flexShrink: 0,
-                              }}
-                              size={32}
-                            />
-                            <div style={{ maxWidth: '70%' }}>
-                              <div
-                                style={{
-                                  backgroundColor: isTeacher ? '#1677ff' : '#fff',
-                                  color: isTeacher ? '#fff' : '#1a1a1a',
-                                  padding: '8px 14px',
-                                  borderRadius: isTeacher
-                                    ? '12px 12px 2px 12px'
-                                    : '12px 12px 12px 2px',
-                                  boxShadow: '0 1px 2px rgba(0,0,0,0.06)',
-                                  wordBreak: 'break-word',
-                                  lineHeight: 1.6,
-                                  fontSize: 14,
-                                }}
-                              >
-                                {msg.content}
-                              </div>
-                              <div
-                                style={{
-                                  textAlign: isTeacher ? 'right' : 'left',
-                                  marginTop: 4,
-                                }}
-                              >
-                                <Text type="secondary" style={{ fontSize: 11 }}>
-                                  {formatDateShort(msg.createdAt)}
-                                </Text>
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })
-                    )}
-                    <div ref={messagesEndRef} />
-                  </Spin>
+              <div className="chat-input-bar">
+                <div className="chat-input-wrap">
+                  <TextArea
+                    className="chat-input"
+                    value={inputValue}
+                    onChange={(e) => setInputValue(e.target.value)}
+                    onKeyDown={handleKeyDown}
+                    placeholder="输入消息..."
+                    autoSize={{ minRows: 1, maxRows: 4 }}
+                    maxLength={2000}
+                  />
+                  <Button
+                    type="primary"
+                    className="chat-send-btn"
+                    icon={<SendOutlined />}
+                    onClick={handleSend}
+                    loading={sending}
+                    disabled={!inputValue.trim()}
+                  />
                 </div>
+              </div>
+            </>
+          ) : (
+            <div className="chat-empty">
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={(
+                  <span>
+                    <MessageOutlined style={{ marginRight: 6 }} />
+                    请从左侧列表选择一个学生开始对话
+                  </span>
+                )}
+              />
+            </div>
+          )}
+        </div>
+      </div>
 
-                {/* Input Area */}
-                <div
-                  style={{
-                    borderTop: '1px solid #f0f0f0',
-                    padding: '12px 16px',
-                    backgroundColor: '#fff',
-                  }}
-                >
-                  <Space.Compact style={{ width: '100%' }}>
-                    <TextArea
-                      value={inputValue}
-                      onChange={(e) => setInputValue(e.target.value)}
-                      onKeyDown={handleKeyDown}
-                      placeholder="输入消息内容，Enter 发送，Shift+Enter 换行"
-                      rows={2}
-                      style={{ resize: 'none' }}
-                      maxLength={2000}
-                    />
-                    <Button
-                      type="primary"
-                      icon={<SendOutlined />}
-                      onClick={handleSend}
-                      loading={sending}
-                      disabled={!inputValue.trim()}
-                      style={{ height: 'auto' }}
-                    >
-                      发送
-                    </Button>
-                  </Space.Compact>
-                </div>
-              </>
-            )}
-          </Card>
-        </Col>
-      </Row>
+      <div className="page-footer">
+        <div className="page-footer-tag">互动交流板块</div>
+        <div>© 2025 智囊 SmartEdu - 教学实训智能体软件 | 基于 DeepSeek 大模型</div>
+      </div>
     </div>
   );
 }

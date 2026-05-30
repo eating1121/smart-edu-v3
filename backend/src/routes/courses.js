@@ -35,6 +35,24 @@ router.get('/teacher/:teacherId', async (req, res) => {
   res.json({ code: 200, message: 'success', data: courses.map(c => ({ ...c, studentCount: c._count.enrollments })) });
 });
 
+// GET /api/v1/courses/:id/exam-analysis — course-level exam analytics
+router.get('/:id/exam-analysis', authMiddleware, async (req, res) => {
+  try {
+    const courseId = Number(req.params.id);
+    const course = await getOwnedCourse(res, courseId, req.user);
+    if (!course) return;
+
+    const { buildCourseExamAnalysis } = await import('../services/examAnalyticsService.js');
+    const data = await buildCourseExamAnalysis(courseId);
+    if (!data) {
+      return res.status(404).json({ code: 404, message: '课程不存在' });
+    }
+    res.json({ code: 200, message: 'success', data });
+  } catch (err) {
+    res.status(500).json({ code: 500, message: err.message });
+  }
+});
+
 router.get('/:id', async (req, res) => {
   const course = await prisma.course.findUnique({
     where: { id: Number(req.params.id) },

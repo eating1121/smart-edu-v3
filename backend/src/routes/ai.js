@@ -1,6 +1,11 @@
 import { Router } from 'express';
 import { authMiddleware } from '../middleware/auth.js';
 import { createTask, simulateTask } from '../services/taskService.js';
+import { getOwnedCourse } from '../utils/courseAccess.js';
+import {
+  generateTeachingSuggestions,
+  loadTeachingSuggestion,
+} from '../services/teachingSuggestionService.js';
 
 const router = Router();
 
@@ -18,6 +23,44 @@ router.post('/exam/generate', authMiddleware, async (req, res) => {
 
 router.post('/practice-assistant', authMiddleware, async (req, res) => {
   res.json({ code: 200, data: { analysis: '模拟分析结果', guidance: '模拟解题指导' } });
+});
+
+// POST /api/v1/ai/teaching-suggestion — generate from course exam analytics
+router.post('/teaching-suggestion', authMiddleware, async (req, res) => {
+  try {
+    const courseId = Number(req.body?.courseId);
+    if (!courseId) {
+      return res.status(400).json({ code: 400, message: '请提供 courseId' });
+    }
+    const course = await getOwnedCourse(res, courseId, req.user);
+    if (!course) return;
+
+    const data = await generateTeachingSuggestions(courseId);
+    if (!data) {
+      return res.status(404).json({ code: 404, message: '课程不存在' });
+    }
+    res.json({ code: 200, message: 'success', data });
+  } catch (err) {
+    res.status(500).json({ code: 500, message: err.message });
+  }
+});
+
+// GET /api/v1/ai/teaching-suggestion/:courseId — last saved report
+router.get('/teaching-suggestion/:courseId', authMiddleware, async (req, res) => {
+  try {
+    const courseId = Number(req.params.courseId);
+    const course = await getOwnedCourse(res, courseId, req.user);
+    if (!course) return;
+
+    const data = await loadTeachingSuggestion(courseId);
+    res.json({
+      code: 200,
+      message: 'success',
+      data: data || { courseId, courseName: course.name, suggestions: [], generatedAt: null },
+    });
+  } catch (err) {
+    res.status(500).json({ code: 500, message: err.message });
+  }
 });
 
 router.get('/assistant/stream', authMiddleware, async (req, res) => {

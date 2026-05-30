@@ -15,6 +15,7 @@ import courseApi from '../../api/courseApi';
 import aiApi from '../../api/aiApi';
 import examApi from '../../api/examApi';
 import { useTaskPolling } from '../../hooks/useTaskPolling';
+import { saveGeneratedExamDraft } from '../../utils/generatedExamStorage';
 
 const { Text, Title } = Typography;
 const { TextArea } = Input;
@@ -147,6 +148,20 @@ export default function TeacherExamGeneration() {
     [courses, selectedCourseId],
   );
 
+  const persistExamDraft = useCallback((markdown, examId = null) => {
+    const values = form.getFieldsValue();
+    const course = courses.find((c) => c.id === values.courseId);
+    if (!markdown?.trim()) return;
+    saveGeneratedExamDraft({
+      examId,
+      examName: values.examName || '未命名测评',
+      courseId: values.courseId,
+      courseName: course?.name || '',
+      totalScore: values.totalScore,
+      markdown,
+    });
+  }, [form, courses]);
+
   const handleTaskComplete = useCallback((result) => {
     const values = form.getFieldsValue();
     const course = courses.find((c) => c.id === values.courseId);
@@ -154,13 +169,31 @@ export default function TeacherExamGeneration() {
 
     if (result?.examId) {
       setGeneratedExamId(result.examId);
-      aiApi.previewExam(result.examId).then((res) => {
-        setMarkdownContent(typeof res?.data === 'string' ? res.data : sample);
-      }).catch(() => setMarkdownContent(sample));
+      examApi.getExam(result.examId).then((res) => {
+        const exam = res?.data || res;
+        const md = exam?.questions?.length
+          ? exam.questions.map((q, i) => {
+            let opts = '';
+            try {
+              const o = q.options ? JSON.parse(q.options) : null;
+              if (o && typeof o === 'object') {
+                opts = '\n\n' + Object.entries(o).map(([k, v]) => `${k}. ${v}`).join('\n');
+              }
+            } catch { /* ignore */ }
+            return `### 题目${i + 1} (${(q.type || 'choice').toLowerCase()})\n**分值建议**: ${q.score}分\n\n${q.content}${opts}\n\n**正确答案**: ${q.correctAnswer || '—'}`;
+          }).join('\n\n')
+          : sample;
+        setMarkdownContent(md);
+        persistExamDraft(md, result.examId);
+      }).catch(() => {
+        setMarkdownContent(sample);
+        persistExamDraft(sample, result.examId);
+      });
     } else {
       setMarkdownContent(sample);
+      persistExamDraft(sample, null);
     }
-  }, [form, courses, questionTypes]);
+  }, [form, courses, questionTypes, persistExamDraft]);
 
   const {
     progress: taskProgress,
@@ -312,7 +345,9 @@ export default function TeacherExamGeneration() {
         message.info('试卷生成任务已提交，正在处理...');
       } else {
         const course = courses.find((c) => c.id === values.courseId);
-        setMarkdownContent(buildSampleMarkdown(values.examName, questionTypes, course?.name));
+        const md = buildSampleMarkdown(values.examName, questionTypes, course?.name);
+        setMarkdownContent(md);
+        persistExamDraft(md, null);
         message.success('试卷生成完成');
       }
     } catch (err) {
@@ -340,6 +375,7 @@ export default function TeacherExamGeneration() {
       message.warning('暂无试卷内容可导出');
       return;
     }
+    persistExamDraft(markdownContent, generatedExamId);
     const blob = new Blob([markdownContent], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -773,6 +809,7 @@ export default function TeacherExamGeneration() {
                 setPublishing(true);
                 try {
                   await examApi.publishExam(generatedExamId);
+                  persistExamDraft(markdownContent, generatedExamId);
                   message.success('考试已发布');
                 } catch {
                   message.error('发布失败，请重试');

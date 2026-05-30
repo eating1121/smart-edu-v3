@@ -115,7 +115,21 @@ async function main() {
     where: { username: 'student6' }, update: {},
     create: { username: 'student6', password: hashStudent, name: '刘七', role: 'STUDENT' },
   });
-  console.log('Additional users ensured (teacher2/3, student2~6)');
+  const extraStudents = [];
+  const extraStudentDefs = [
+    ['student7', '周八'], ['student8', '吴九'], ['student9', '郑十'],
+    ['student10', '钱十一'], ['student11', '孙十二'], ['student12', '李十三'],
+    ['student13', '王十四'], ['student14', '赵十五'], ['student15', '陈十六'],
+    ['student16', '林十七'],
+  ];
+  for (const [username, name] of extraStudentDefs) {
+    extraStudents.push(await prisma.user.upsert({
+      where: { username },
+      update: {},
+      create: { username, password: hashStudent, name, role: 'STUDENT' },
+    }));
+  }
+  console.log('Additional users ensured (teacher2/3, student2~16)');
 
   // ================================================================
   // Course seeds (6 courses)
@@ -130,7 +144,7 @@ async function main() {
       data: { name: '大学物理', subject: '物理', teacherId: teacher2User.id, description: '大学物理课程，涵盖力学、热学、电磁学、波动光学和近代物理基础' },
     });
     course3 = await prisma.course.create({
-      data: { name: '数据结构', subject: '计算机', teacherId: teacherUser.id, description: '数据结构与算法，包括线性表、栈与队列、树与二叉树、图、查找与排序算法' },
+      data: { name: '数据结构', subject: '计算机', teacherId: teacher2User.id, description: '数据结构与算法，包括线性表、栈与队列、树与二叉树、图、查找与排序算法' },
     });
     course4 = await prisma.course.create({
       data: { name: '程序设计基础', subject: '计算机', teacherId: teacher3User.id, description: '程序设计入门课程，以C语言为教学语言，讲授程序设计基本思想和方法' },
@@ -185,6 +199,14 @@ async function main() {
     console.log('Enrollments exist (' + existingEnrollments + '), skipping');
   }
 
+  for (const s of extraStudents) {
+    await prisma.enrollment.upsert({
+      where: { studentId_courseId: { studentId: s.id, courseId: course1.id } },
+      update: {},
+      create: { studentId: s.id, courseId: course1.id },
+    });
+  }
+
   // ================================================================
   // Exam seeds (6 exams, various statuses)
   // ================================================================
@@ -192,7 +214,7 @@ async function main() {
   let exam1, exam2, exam3, exam4, exam5, exam6;
   if (existingExams === 0) {
     exam1 = await prisma.exam.create({
-      data: { courseId: course1.id, title: '高等数学期中考试', description: '高等数学(上)期中考试，范围：第1~4章', duration: 120, totalScore: 100, status: 'GRADED', startTime: new Date('2026-04-15T08:00:00Z'), endTime: new Date('2026-04-15T10:00:00Z') },
+      data: { courseId: course1.id, title: '高等数学(上)期中考试', description: '高等数学(上)期中考试，范围：第1~4章', duration: 120, totalScore: 100, status: 'GRADED', startTime: new Date('2026-04-15T08:00:00Z'), endTime: new Date('2026-04-15T10:00:00Z') },
     });
     exam2 = await prisma.exam.create({
       data: { courseId: course2.id, title: '大学物理单元测试（一）', description: '力学部分单元测试', duration: 90, totalScore: 100, status: 'COMPLETED', startTime: new Date('2026-05-10T14:00:00Z'), endTime: new Date('2026-05-10T15:30:00Z') },
@@ -212,7 +234,7 @@ async function main() {
     console.log('Exam seeds done (6 exams)');
   } else {
     console.log('Exams exist (' + existingExams + '), skipping');
-    exam1 = await prisma.exam.findFirst({ where: { title: '高等数学期中考试' } });
+    exam1 = await prisma.exam.findFirst({ where: { title: { in: ['高等数学(上)期中考试', '高等数学期中考试'] } } });
     exam2 = await prisma.exam.findFirst({ where: { title: '大学物理单元测试（一）' } });
     exam3 = await prisma.exam.findFirst({ where: { title: '数据结构期末考试' } });
     exam4 = await prisma.exam.findFirst({ where: { title: '程序设计基础期中考试' } });
@@ -536,6 +558,543 @@ async function main() {
   }
 
   // ================================================================
+  // Grading demo records: 5 待批改 + 5 AI已批改（可重复执行）
+  // ================================================================
+  async function seedCreateRecordWithAnswers(examId, studentId, status, totalScoreEarned, submittedAt, answers) {
+    const questions = await prisma.question.findMany({
+      where: { examId },
+      orderBy: { sortOrder: 'asc' },
+    });
+    const record = await prisma.examRecord.create({
+      data: { examId, studentId, status, totalScoreEarned, submittedAt },
+    });
+    for (let i = 0; i < answers.length; i++) {
+      const a = answers[i];
+      await prisma.answerDetail.create({
+        data: {
+          examRecordId: record.id,
+          questionId: questions[i].id,
+          studentId,
+          answerContent: a.answerContent,
+          isCorrect: a.isCorrect,
+          scoreEarned: a.scoreEarned,
+          aiAnalysis: a.aiAnalysis || null,
+          teacherScore: a.teacherScore ?? null,
+          teacherComment: a.teacherComment || null,
+        },
+      });
+    }
+    return record;
+  }
+
+  const gradingExam = exam1 || await prisma.exam.findFirst({
+    where: { title: { in: ['高等数学(上)期中考试', '高等数学期中考试'] } },
+  });
+  if (gradingExam) {
+    const baseSubmitted = new Date('2026-04-16T10:00:00Z');
+    const pendingDefs = [
+      { user: extraStudents[0], total: 60, answers: [
+        { answerContent: 'B', isCorrect: true, scoreEarned: 20, aiAnalysis: '极限计算正确' },
+        { answerContent: 'A', isCorrect: true, scoreEarned: 20, aiAnalysis: '导数计算正确' },
+        { answerContent: 'false', isCorrect: false, scoreEarned: 0, aiAnalysis: '判断错误，可导必然连续' },
+        { answerContent: 'sin x + C', isCorrect: true, scoreEarned: 20, aiAnalysis: '积分结果正确' },
+        { answerContent: '极限定义待完善...', isCorrect: false, scoreEarned: 0, aiAnalysis: '论述题待批改' },
+      ]},
+      { user: extraStudents[1], total: 40, answers: [
+        { answerContent: 'A', isCorrect: false, scoreEarned: 0, aiAnalysis: '极限题应选B' },
+        { answerContent: 'A', isCorrect: true, scoreEarned: 20, aiAnalysis: '导数计算正确' },
+        { answerContent: 'true', isCorrect: true, scoreEarned: 20, aiAnalysis: '概念判断正确' },
+        { answerContent: 'sin x', isCorrect: false, scoreEarned: 0, aiAnalysis: '缺少积分常数+C' },
+        { answerContent: '用ε-δ叙述...', isCorrect: false, scoreEarned: 0, aiAnalysis: '论述题待批改' },
+      ]},
+      { user: extraStudents[2], total: 80, answers: [
+        { answerContent: 'B', isCorrect: true, scoreEarned: 20, aiAnalysis: '极限计算正确' },
+        { answerContent: 'A', isCorrect: true, scoreEarned: 20, aiAnalysis: '导数计算正确' },
+        { answerContent: 'true', isCorrect: true, scoreEarned: 20, aiAnalysis: '概念判断正确' },
+        { answerContent: 'sin x + C', isCorrect: true, scoreEarned: 20, aiAnalysis: '积分结果正确' },
+        { answerContent: '定义与举例...', isCorrect: false, scoreEarned: 0, aiAnalysis: '论述题待批改' },
+      ]},
+      { user: extraStudents[3], total: 20, answers: [
+        { answerContent: 'C', isCorrect: false, scoreEarned: 0, aiAnalysis: '极限题错误' },
+        { answerContent: 'B', isCorrect: false, scoreEarned: 0, aiAnalysis: '导数题错误' },
+        { answerContent: 'false', isCorrect: false, scoreEarned: 0, aiAnalysis: '判断错误' },
+        { answerContent: 'cos x', isCorrect: false, scoreEarned: 0, aiAnalysis: '积分错误' },
+        { answerContent: '尝试论述...', isCorrect: false, scoreEarned: 0, aiAnalysis: '论述题待批改' },
+      ]},
+      { user: extraStudents[4], total: 60, answers: [
+        { answerContent: 'B', isCorrect: true, scoreEarned: 20, aiAnalysis: '极限计算正确' },
+        { answerContent: 'D', isCorrect: false, scoreEarned: 0, aiAnalysis: '导数题应选A' },
+        { answerContent: 'true', isCorrect: true, scoreEarned: 20, aiAnalysis: '概念判断正确' },
+        { answerContent: 'sin x + C', isCorrect: true, scoreEarned: 20, aiAnalysis: '积分结果正确' },
+        { answerContent: '部分完成论述', isCorrect: false, scoreEarned: 0, aiAnalysis: '论述题待批改' },
+      ]},
+    ];
+    const aiGradedDefs = [
+      { user: extraStudents[5], total: 75, answers: [
+        { answerContent: 'B', isCorrect: true, scoreEarned: 20, aiAnalysis: '极限计算正确' },
+        { answerContent: 'A', isCorrect: true, scoreEarned: 20, aiAnalysis: '导数计算正确' },
+        { answerContent: 'true', isCorrect: true, scoreEarned: 20, aiAnalysis: '概念判断正确' },
+        { answerContent: 'sin x + C', isCorrect: true, scoreEarned: 20, aiAnalysis: '积分结果正确' },
+        { answerContent: 'ε-δ定义基本正确', isCorrect: true, scoreEarned: 15, aiAnalysis: 'AI自动评分：论述基本正确，论证略简。' },
+      ]},
+      { user: extraStudents[6], total: 85, answers: [
+        { answerContent: 'B', isCorrect: true, scoreEarned: 20, aiAnalysis: '极限计算正确' },
+        { answerContent: 'A', isCorrect: true, scoreEarned: 20, aiAnalysis: '导数计算正确' },
+        { answerContent: 'true', isCorrect: true, scoreEarned: 20, aiAnalysis: '概念判断正确' },
+        { answerContent: 'sin x + C', isCorrect: true, scoreEarned: 20, aiAnalysis: '积分结果正确' },
+        { answerContent: '定义严谨，举例恰当', isCorrect: true, scoreEarned: 5, aiAnalysis: 'AI自动评分：论述完整，细节可再加强。' },
+      ]},
+      { user: extraStudents[7], total: 55, answers: [
+        { answerContent: 'B', isCorrect: true, scoreEarned: 20, aiAnalysis: '极限计算正确' },
+        { answerContent: 'B', isCorrect: false, scoreEarned: 0, aiAnalysis: '导数题错误' },
+        { answerContent: 'true', isCorrect: true, scoreEarned: 20, aiAnalysis: '概念判断正确' },
+        { answerContent: 'sin x', isCorrect: false, scoreEarned: 0, aiAnalysis: '缺少+C' },
+        { answerContent: '有框架但不完整', isCorrect: true, scoreEarned: 15, aiAnalysis: 'AI自动评分：论述有框架，论证不够严密。' },
+      ]},
+      { user: extraStudents[8], total: 90, answers: [
+        { answerContent: 'B', isCorrect: true, scoreEarned: 20, aiAnalysis: '极限计算正确' },
+        { answerContent: 'A', isCorrect: true, scoreEarned: 20, aiAnalysis: '导数计算正确' },
+        { answerContent: 'true', isCorrect: true, scoreEarned: 20, aiAnalysis: '概念判断正确' },
+        { answerContent: 'sin x + C', isCorrect: true, scoreEarned: 20, aiAnalysis: '积分结果正确' },
+        { answerContent: '定义准确，逻辑清晰', isCorrect: true, scoreEarned: 10, aiAnalysis: 'AI自动评分：论述质量较高。' },
+      ]},
+      { user: extraStudents[9], total: 65, answers: [
+        { answerContent: 'B', isCorrect: true, scoreEarned: 20, aiAnalysis: '极限计算正确' },
+        { answerContent: 'A', isCorrect: true, scoreEarned: 20, aiAnalysis: '导数计算正确' },
+        { answerContent: 'false', isCorrect: false, scoreEarned: 0, aiAnalysis: '判断错误' },
+        { answerContent: 'sin x + C', isCorrect: true, scoreEarned: 20, aiAnalysis: '积分结果正确' },
+        { answerContent: '简述极限定义', isCorrect: true, scoreEarned: 5, aiAnalysis: 'AI自动评分：论述过简，得分偏低。' },
+      ]},
+    ];
+
+    let gradingAdded = 0;
+    for (let i = 0; i < pendingDefs.length; i++) {
+      const def = pendingDefs[i];
+      const exists = await prisma.examRecord.findFirst({
+        where: { examId: gradingExam.id, studentId: def.user.id },
+      });
+      if (!exists) {
+        await seedCreateRecordWithAnswers(
+          gradingExam.id,
+          def.user.id,
+          'PENDING_REVIEW',
+          def.total,
+          new Date(baseSubmitted.getTime() + i * 600000),
+          def.answers,
+        );
+        gradingAdded++;
+      }
+    }
+    for (let i = 0; i < aiGradedDefs.length; i++) {
+      const def = aiGradedDefs[i];
+      const exists = await prisma.examRecord.findFirst({
+        where: { examId: gradingExam.id, studentId: def.user.id },
+      });
+      if (!exists) {
+        await seedCreateRecordWithAnswers(
+          gradingExam.id,
+          def.user.id,
+          'GRADED',
+          def.total,
+          new Date(baseSubmitted.getTime() + (i + 5) * 600000),
+          def.answers,
+        );
+        gradingAdded++;
+      }
+    }
+    if (gradingAdded > 0) {
+      console.log('Grading demo records added (' + gradingAdded + '): 待批改 + AI已批改');
+    } else {
+      console.log('Grading demo records already present, skipping');
+    }
+  }
+
+  // ================================================================
+  // 张老师课程扩展考试 + 批改/分析数据（可重复执行）
+  // 高等数学(上)：第一次月考、期中、第二次月考、期末
+  // 数据结构：第一次月考、期中、第二次月考、期末
+  // ================================================================
+  if (course1 && course3 && teacher2User) {
+    const dsOwnedByTeacher = await prisma.course.findFirst({
+      where: { id: course3.id, teacherId: teacherUser.id },
+    });
+    if (dsOwnedByTeacher) {
+      await prisma.course.update({
+        where: { id: course3.id },
+        data: { teacherId: teacher2User.id },
+      });
+      course3 = await prisma.course.findUnique({ where: { id: course3.id } });
+    }
+    const legacyMidterm = await prisma.exam.findFirst({
+      where: { courseId: course1.id, title: '高等数学期中考试' },
+    });
+    if (legacyMidterm) {
+      await prisma.exam.update({
+        where: { id: legacyMidterm.id },
+        data: { title: '高等数学(上)期中考试' },
+      });
+    }
+
+    for (const s of extraStudents) {
+      await prisma.enrollment.upsert({
+        where: { studentId_courseId: { studentId: s.id, courseId: course3.id } },
+        update: {},
+        create: { studentId: s.id, courseId: course3.id },
+      });
+    }
+
+    async function ensureExam(courseId, title, description, status, startTime, endTime) {
+      let exam = await prisma.exam.findFirst({ where: { courseId, title } });
+      if (!exam) {
+        exam = await prisma.exam.create({
+          data: {
+            courseId,
+            title,
+            description,
+            duration: 120,
+            totalScore: 100,
+            status,
+            startTime,
+            endTime,
+          },
+        });
+      }
+      return exam;
+    }
+
+    async function cloneQuestions(sourceExamId, targetExamId) {
+      const existing = await prisma.question.count({ where: { examId: targetExamId } });
+      if (existing > 0) return;
+      const source = await prisma.question.findMany({
+        where: { examId: sourceExamId },
+        orderBy: { sortOrder: 'asc' },
+      });
+      for (const q of source) {
+        await prisma.question.create({
+          data: {
+            examId: targetExamId,
+            type: q.type,
+            content: q.content,
+            options: q.options,
+            correctAnswer: q.correctAnswer,
+            score: q.score,
+            sortOrder: q.sortOrder,
+          },
+        });
+      }
+    }
+
+    async function upsertStat(courseId, examId, avgScore, passRate, maxScore, minScore, studentCount, stdDeviation) {
+      const existing = await prisma.statCourseExam.findFirst({ where: { courseId, examId } });
+      const data = { avgScore, passRate, maxScore, minScore, studentCount, stdDeviation };
+      if (existing) {
+        await prisma.statCourseExam.update({ where: { id: existing.id }, data });
+      } else {
+        await prisma.statCourseExam.create({ data: { courseId, examId, ...data } });
+      }
+    }
+
+    const mathSource = exam1 || await prisma.exam.findFirst({
+      where: { courseId: course1.id },
+      include: { questions: true },
+    });
+    const dsSource = exam3 || await prisma.exam.findFirst({ where: { courseId: course3.id } });
+
+    const mathExamDefs = [
+      {
+        title: '高等数学(上)第一次月考',
+        description: '第1~2章：函数与极限、导数与微分',
+        status: 'GRADED',
+        start: '2026-03-10T08:00:00Z',
+        end: '2026-03-10T10:00:00Z',
+      },
+      {
+        title: '高等数学(上)期中考试',
+        description: '第1~4章综合测评',
+        status: 'GRADED',
+        start: '2026-04-15T08:00:00Z',
+        end: '2026-04-15T10:00:00Z',
+      },
+      {
+        title: '高等数学(上)第二次月考',
+        description: '第5~6章：定积分与应用',
+        status: 'GRADED',
+        start: '2026-05-08T08:00:00Z',
+        end: '2026-05-08T10:00:00Z',
+      },
+      {
+        title: '高等数学(上)期末考试',
+        description: '全学期综合考试',
+        status: 'PUBLISHED',
+        start: '2026-06-18T08:00:00Z',
+        end: '2026-06-18T10:00:00Z',
+      },
+    ];
+
+    const dsExamDefs = [
+      {
+        title: '数据结构第一次月考',
+        description: '线性表、栈与队列',
+        status: 'GRADED',
+        start: '2026-03-12T08:00:00Z',
+        end: '2026-03-12T10:00:00Z',
+      },
+      {
+        title: '数据结构期中考试',
+        description: '树与二叉树、查找算法',
+        status: 'GRADED',
+        start: '2026-04-20T08:00:00Z',
+        end: '2026-04-20T10:00:00Z',
+      },
+      {
+        title: '数据结构第二次月考',
+        description: '图、排序与哈希',
+        status: 'GRADED',
+        start: '2026-05-15T08:00:00Z',
+        end: '2026-05-15T10:00:00Z',
+      },
+      {
+        title: '数据结构期末考试',
+        description: '全学期内容综合考试',
+        status: 'GRADED',
+        start: '2026-06-20T08:00:00Z',
+        end: '2026-06-20T10:00:00Z',
+      },
+    ];
+
+    const mathExams = [];
+    for (const def of mathExamDefs) {
+      const ex = await ensureExam(
+        course1.id,
+        def.title,
+        def.description,
+        def.status,
+        new Date(def.start),
+        new Date(def.end),
+      );
+      if (mathSource) await cloneQuestions(mathSource.id, ex.id);
+      mathExams.push(ex);
+    }
+
+    const dsCourseForSeed = await prisma.course.findFirst({
+      where: { name: '数据结构', teacherId: teacher2User.id },
+    });
+    const dsExams = [];
+    if (dsCourseForSeed && dsSource) {
+      for (const def of dsExamDefs) {
+        const ex = await ensureExam(
+          dsCourseForSeed.id,
+          def.title,
+          def.description,
+          def.status,
+          new Date(def.start),
+          new Date(def.end),
+        );
+        await cloneQuestions(dsSource.id, ex.id);
+        dsExams.push(ex);
+      }
+    }
+
+    const mathStudents = [
+      studentUser, student2User, student4User, student6User,
+      ...extraStudents,
+    ];
+    const dsStudents = [
+      studentUser, student3User, student5User,
+      student2User, student4User,
+      ...extraStudents.slice(0, 6),
+    ];
+
+    const mathAnswerSets = {
+      pending: [
+        { answerContent: 'B', isCorrect: true, scoreEarned: 20, aiAnalysis: '极限计算正确' },
+        { answerContent: 'A', isCorrect: true, scoreEarned: 20, aiAnalysis: '导数计算正确' },
+        { answerContent: 'true', isCorrect: true, scoreEarned: 20, aiAnalysis: '概念判断正确' },
+        { answerContent: 'sin x + C', isCorrect: true, scoreEarned: 20, aiAnalysis: '积分结果正确' },
+        { answerContent: '论述待批改...', isCorrect: false, scoreEarned: 0, aiAnalysis: '论述题待批改' },
+      ],
+      ai: [
+        { answerContent: 'B', isCorrect: true, scoreEarned: 20, aiAnalysis: '极限计算正确' },
+        { answerContent: 'A', isCorrect: true, scoreEarned: 20, aiAnalysis: '导数计算正确' },
+        { answerContent: 'true', isCorrect: true, scoreEarned: 20, aiAnalysis: '概念判断正确' },
+        { answerContent: 'sin x + C', isCorrect: true, scoreEarned: 20, aiAnalysis: '积分结果正确' },
+        { answerContent: 'ε-δ定义基本正确', isCorrect: true, scoreEarned: 12, aiAnalysis: 'AI自动评分：论述基本正确。' },
+      ],
+      manual: [
+        { answerContent: 'B', isCorrect: true, scoreEarned: 20, aiAnalysis: '极限计算正确' },
+        { answerContent: 'A', isCorrect: true, scoreEarned: 20, aiAnalysis: '导数计算正确' },
+        { answerContent: 'true', isCorrect: true, scoreEarned: 20, aiAnalysis: '概念判断正确' },
+        { answerContent: 'sin x + C', isCorrect: true, scoreEarned: 20, aiAnalysis: '积分结果正确' },
+        { answerContent: '定义完整', isCorrect: true, scoreEarned: 15, aiAnalysis: 'AI初评15分', teacherScore: 18, teacherComment: '论证较完整' },
+      ],
+      low: [
+        { answerContent: 'A', isCorrect: false, scoreEarned: 0, aiAnalysis: '极限题错误' },
+        { answerContent: 'B', isCorrect: false, scoreEarned: 0, aiAnalysis: '导数题错误' },
+        { answerContent: 'false', isCorrect: false, scoreEarned: 0, aiAnalysis: '判断错误' },
+        { answerContent: 'cos x', isCorrect: false, scoreEarned: 0, aiAnalysis: '积分错误' },
+        { answerContent: '未完成', isCorrect: false, scoreEarned: 0, aiAnalysis: '论述未完成', teacherScore: 5, teacherComment: '需补考' },
+      ],
+    };
+
+    const dsAnswerSets = {
+      pending: [
+        { answerContent: 'B', isCorrect: true, scoreEarned: 20, aiAnalysis: '栈的特性掌握正确' },
+        { answerContent: 'C', isCorrect: true, scoreEarned: 20, aiAnalysis: '二分查找复杂度正确' },
+        { answerContent: 'true', isCorrect: true, scoreEarned: 20, aiAnalysis: '链表操作判断正确' },
+        { answerContent: '左子树', isCorrect: true, scoreEarned: 20, aiAnalysis: '前序遍历填空正确' },
+        { answerContent: '数组与链表对比...', isCorrect: false, scoreEarned: 0, aiAnalysis: '论述题待批改' },
+      ],
+      ai: [
+        { answerContent: 'B', isCorrect: true, scoreEarned: 20, aiAnalysis: '栈的特性掌握正确' },
+        { answerContent: 'C', isCorrect: true, scoreEarned: 20, aiAnalysis: '二分查找复杂度正确' },
+        { answerContent: 'true', isCorrect: true, scoreEarned: 20, aiAnalysis: '链表操作判断正确' },
+        { answerContent: '左子树', isCorrect: true, scoreEarned: 20, aiAnalysis: '前序遍历填空正确' },
+        { answerContent: '链表插入删除更灵活', isCorrect: true, scoreEarned: 14, aiAnalysis: 'AI自动评分：论述基本正确。' },
+      ],
+      manual: [
+        { answerContent: 'B', isCorrect: true, scoreEarned: 20, aiAnalysis: '栈的特性掌握正确' },
+        { answerContent: 'C', isCorrect: true, scoreEarned: 20, aiAnalysis: '二分查找复杂度正确' },
+        { answerContent: 'true', isCorrect: true, scoreEarned: 20, aiAnalysis: '链表操作判断正确' },
+        { answerContent: '左子树', isCorrect: true, scoreEarned: 20, aiAnalysis: '前序遍历填空正确' },
+        { answerContent: '对比全面', isCorrect: true, scoreEarned: 16, aiAnalysis: 'AI初评16分', teacherScore: 19, teacherComment: '分析到位' },
+      ],
+      low: [
+        { answerContent: 'A', isCorrect: false, scoreEarned: 0, aiAnalysis: '栈应选FILO' },
+        { answerContent: 'A', isCorrect: false, scoreEarned: 0, aiAnalysis: '复杂度应为O(log n)' },
+        { answerContent: 'false', isCorrect: false, scoreEarned: 0, aiAnalysis: '判断错误' },
+        { answerContent: '右子树', isCorrect: false, scoreEarned: 0, aiAnalysis: '前序遍历顺序错误' },
+        { answerContent: '简述', isCorrect: false, scoreEarned: 0, aiAnalysis: '论述过简', teacherScore: 8, teacherComment: '需加强' },
+      ],
+    };
+
+    async function seedExamBatch(exam, students, answerSets, baseDate, examIndex) {
+      const plans = [
+        { key: 'pending', status: 'PENDING_REVIEW', total: 80 },
+        { key: 'pending', status: 'PENDING_REVIEW', total: 60 },
+        { key: 'ai', status: 'GRADED', total: 92 },
+        { key: 'ai', status: 'GRADED', total: 74 },
+        { key: 'ai', status: 'GRADED', total: 86 },
+        { key: 'manual', status: 'GRADED', total: 98 },
+        { key: 'manual', status: 'GRADED', total: 88 },
+        { key: 'low', status: 'GRADED', total: 25 },
+      ];
+      let added = 0;
+      for (let i = 0; i < plans.length && i < students.length; i++) {
+        const student = students[i];
+        const plan = plans[i];
+        const exists = await prisma.examRecord.findFirst({
+          where: { examId: exam.id, studentId: student.id },
+        });
+        if (exists) continue;
+        const submittedAt = new Date(baseDate.getTime() + (examIndex * 86400000) + i * 600000);
+        await seedCreateRecordWithAnswers(
+          exam.id,
+          student.id,
+          plan.status,
+          plan.total,
+          submittedAt,
+          answerSets[plan.key],
+        );
+        added++;
+      }
+      return added;
+    }
+
+    let extendedAdded = 0;
+    const mathBase = new Date('2026-03-10T10:00:00Z');
+    for (let i = 0; i < mathExams.length; i++) {
+      extendedAdded += await seedExamBatch(mathExams[i], mathStudents, mathAnswerSets, mathBase, i);
+      const recordCount = await prisma.examRecord.count({
+        where: { examId: mathExams[i].id, submittedAt: { not: null } },
+      });
+      if (recordCount > 0) {
+        const agg = await prisma.examRecord.aggregate({
+          where: { examId: mathExams[i].id, submittedAt: { not: null } },
+          _avg: { totalScoreEarned: true },
+          _max: { totalScoreEarned: true },
+          _min: { totalScoreEarned: true },
+        });
+        const scores = (await prisma.examRecord.findMany({
+          where: { examId: mathExams[i].id, submittedAt: { not: null } },
+          select: { totalScoreEarned: true },
+        })).map((r) => r.totalScoreEarned);
+        const passCount = scores.filter((s) => s >= 60).length;
+        const avg = agg._avg.totalScoreEarned || 0;
+        const mean = avg;
+        const std = scores.length > 1
+          ? Math.sqrt(scores.reduce((s, v) => s + (v - mean) ** 2, 0) / scores.length)
+          : 0;
+        await upsertStat(
+          course1.id,
+          mathExams[i].id,
+          Math.round(avg * 10) / 10,
+          Math.round((passCount / scores.length) * 100) / 100,
+          agg._max.totalScoreEarned,
+          agg._min.totalScoreEarned,
+          recordCount,
+          Math.round(std * 10) / 10,
+        );
+      }
+    }
+
+    const dsBase = new Date('2026-03-12T10:00:00Z');
+    for (let i = 0; i < dsExams.length; i++) {
+      extendedAdded += await seedExamBatch(dsExams[i], dsStudents, dsAnswerSets, dsBase, i);
+      await prisma.exam.update({
+        where: { id: dsExams[i].id },
+        data: { status: 'GRADED' },
+      });
+      const recordCount = await prisma.examRecord.count({
+        where: { examId: dsExams[i].id, submittedAt: { not: null } },
+      });
+      if (recordCount > 0 && dsCourseForSeed) {
+        const agg = await prisma.examRecord.aggregate({
+          where: { examId: dsExams[i].id, submittedAt: { not: null } },
+          _avg: { totalScoreEarned: true },
+          _max: { totalScoreEarned: true },
+          _min: { totalScoreEarned: true },
+        });
+        const scores = (await prisma.examRecord.findMany({
+          where: { examId: dsExams[i].id, submittedAt: { not: null } },
+          select: { totalScoreEarned: true },
+        })).map((r) => r.totalScoreEarned);
+        const passCount = scores.filter((s) => s >= 60).length;
+        const avg = agg._avg.totalScoreEarned || 0;
+        const std = scores.length > 1
+          ? Math.sqrt(scores.reduce((s, v) => s + (v - avg) ** 2, 0) / scores.length)
+          : 0;
+        await upsertStat(
+          dsCourseForSeed.id,
+          dsExams[i].id,
+          Math.round(avg * 10) / 10,
+          Math.round((passCount / scores.length) * 100) / 100,
+          agg._max.totalScoreEarned,
+          agg._min.totalScoreEarned,
+          recordCount,
+          Math.round(std * 10) / 10,
+        );
+      }
+    }
+
+    console.log('Teacher extended exams ensured: math=' + mathExams.length + ', ds=' + dsExams.length + ', newRecords=' + extendedAdded);
+
+    const variedStudents = [
+      studentUser, student2User, student4User, student6User,
+      ...extraStudents.slice(0, 4),
+    ];
+    const { seedVariedMathExamRecords } = await import('./seedVariedMath.js');
+    await seedVariedMathExamRecords(variedStudents, {
+      '高等数学(上)第一次月考': new Date('2026-03-10T10:00:00Z'),
+      '高等数学(上)期中考试': new Date('2026-04-15T09:00:00Z'),
+      '高等数学(上)第二次月考': new Date('2026-05-08T10:00:00Z'),
+      '高等数学(上)期末考试': new Date('2026-06-18T10:00:00Z'),
+    });
+  }
+
+  const { seedCircuitChatDemo } = await import('./seedCircuitChat.js');
+  await seedCircuitChatDemo();
+
+  // ================================================================
   // Done
   // ================================================================
   console.log('Seed complete.');
@@ -544,7 +1103,7 @@ async function main() {
   console.log('  student / student123');
   console.log('  teacher2 / teacher123');
   console.log('  teacher3 / teacher123');
-  console.log('  student2~6 / student123');
+  console.log('  student2~16 / student123');
 }
 
 main().catch(console.error).finally(() => prisma.$disconnect());

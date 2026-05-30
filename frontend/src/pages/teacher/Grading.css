@@ -1,0 +1,166 @@
+.grading-page {
+  margin: -24px;
+  padding: 24px;
+  min-height: calc(100vh - 64px);
+  background: linear-gradient(180deg, #eef2fb 0%, #f5f7fc 100%);
+  display: flex;
+  flex-direction: column;
+}
+
+.grading-page .page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 20px;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.grading-page .page-title {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 700;
+  color: #1d39c4;
+}
+
+.grading-page .header-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.grading-page .btn-refresh {
+  background: #1677ff;
+  border-color: #1677ff;
+  border-radius: 8px;
+  height: 38px;
+}
+
+.grading-page .btn-ai-grade {
+  background: linear-gradient(90deg, #597ef7 0%, #9254de 100%);
+  border: none;
+  border-radius: 8px;
+  height: 38px;
+  color: #fff;
+}
+
+.grading-page .btn-ai-grade:hover {
+  color: #fff !important;
+  opacity: 0.92;
+}
+
+.grading-page .btn-publish {
+  background: #52c41a;
+  border-color: #52c41a;
+  border-radius: 8px;
+  height: 38px;
+}
+
+.grading-page .btn-publish:hover {
+  background: #73d13d !important;
+  border-color: #73d13d !important;
+}
+
+.grading-page .panel-card {
+  background: #fff;
+  border-radius: 12px;
+  box-shadow: 0 2px 12px rgba(29, 57, 196, 0.06);
+  border: 1px solid #f0f0f0;
+  flex: 1;
+}
+
+.grading-page .panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 16px 20px;
+  border-bottom: 1px solid #f0f0f0;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.grading-page .panel-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  font-weight: 600;
+  color: #262626;
+}
+
+.grading-page .panel-title-icon {
+  color: #1677ff;
+}
+
+.grading-page .filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.grading-page .btn-reset-filter {
+  border-radius: 8px;
+  height: 32px;
+}
+
+.grading-page .panel-body {
+  padding: 0 20px 20px;
+}
+
+.grading-page .status-manual {
+  color: #1677ff;
+  font-weight: 500;
+}
+
+.grading-page .status-ai {
+  color: #722ed1;
+  font-weight: 500;
+}
+
+.grading-page .status-pending {
+  color: #fa8c16;
+  font-weight: 500;
+}
+
+.grading-page .status-default {
+  color: #8c8c8c;
+}
+
+.grading-page .action-btn-grade {
+  color: #1677ff;
+  border-color: #91caff;
+}
+
+.grading-page .action-btn-view {
+  color: #2f54eb;
+  border-color: #adc6ff;
+}
+
+.grading-page .action-btn-ai {
+  color: #722ed1;
+  border-color: #d3adf7;
+}
+
+.grading-page .action-btn-reset {
+  color: #fa8c16;
+  border-color: #ffd591;
+}
+
+.grading-page .panel-card .ant-table-thead > tr > th {
+  background: #fafafa;
+  font-weight: 600;
+}
+
+.grading-page .page-footer {
+  margin-top: auto;
+  padding-top: 32px;
+  text-align: center;
+  color: #bfbfbf;
+  font-size: 13px;
+}
+
+.grading-page .grade-modal-body {
+  max-height: 65vh;
+  overflow-y: auto;
+}

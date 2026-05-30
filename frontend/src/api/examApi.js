@@ -101,8 +101,8 @@ const examApi = {
   /**
    * GET /api/v1/exams/{examId}/analysis
    */
-  getExamAnalysis(examId) {
-    return client.get(`/exams/${examId}/analysis`);
+  getExamAnalysis(examId, params = {}) {
+    return client.get(`/exams/${examId}/analysis`, { params });
   },
 
   /**

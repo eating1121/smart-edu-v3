@@ -1,0 +1,50 @@
+.exam-mgmt-page {
+  max-width: 1200px;
+}
+
+.exam-mgmt-page .intro-card {
+  margin-bottom: 20px;
+  border-radius: 12px;
+}
+
+.exam-mgmt-page .history-card {
+  border-radius: 12px;
+  box-shadow: 0 2px 12px rgba(29, 57, 196, 0.06);
+}
+
+.exam-mgmt-page .history-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.exam-mgmt-page .history-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  font-weight: 600;
+  color: #262626;
+  margin: 0;
+}
+
+.exam-mgmt-page .history-title-icon {
+  color: #1677ff;
+  font-size: 18px;
+}
+
+.exam-mgmt-page .history-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.exam-mgmt-page .preview-modal-body {
+  max-height: 65vh;
+  overflow-y: auto;
+  padding: 8px 4px;
+}
